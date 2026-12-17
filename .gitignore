@@ -1,0 +1,8 @@
+.venv/
+.runtime/
+__pycache__/
+*.pyc
+.env
+db.sqlite3*
+staticfiles/
+data/cache/

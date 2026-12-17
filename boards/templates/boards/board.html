@@ -1,0 +1,171 @@
+{% load static %}<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f6fb">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <title>{{ board.title }} – Bảng vẽ AI</title>
+  <link rel="icon" href="{% static 'boards/icons/favicon.svg' %}" type="image/svg+xml">
+  <link rel="icon" href="{% static 'boards/icons/favicon-32.png' %}" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="{% static 'boards/icons/apple-touch-icon.png' %}">
+  {# K-11: thư viện và phông chữ để trong static/boards/vendor/ (chạy được khi không có mạng ngoài); CDN chỉ dự phòng. #}
+  <link rel="stylesheet" href="{% static 'boards/vendor/katex/katex.min.css' %}" onerror="this.onerror=null;this.href='https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css'">
+  <link rel="stylesheet" href="{% static 'boards/vendor/fonts/fonts.css' %}">
+  <link rel="stylesheet" href="{% static 'boards/css/board.css' %}?v={{ css_v }}">
+  <script defer src="{% static 'boards/vendor/katex/katex.min.js' %}"></script>
+  <script defer src="{% static 'boards/vendor/katex/contrib/auto-render.min.js' %}"></script>
+  <script>
+    // Dự phòng: file KaTeX local lỗi thì tải từ CDN (nạp lần lượt: katex trước, auto-render sau).
+    document.addEventListener('DOMContentLoaded', function () {
+      if (window.katex && window.renderMathInElement) return;
+      var cdn = 'https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/';
+      function add(src, next) { var s = document.createElement('script'); s.src = src; s.onload = next; document.head.appendChild(s); }
+      function ar() { if (!window.renderMathInElement) add(cdn + 'contrib/auto-render.min.js'); }
+      if (window.katex) ar(); else add(cdn + 'katex.min.js', ar);
+    });
+  </script>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "{% static 'boards/vendor/three/three.module.min.js' %}",
+      "three/addons/": "{% static 'boards/vendor/three/addons/' %}"{% for name, v in js_modules %},
+      "{% static 'boards/js/' %}{{ name }}": "{% static 'boards/js/' %}{{ name }}?v={{ v }}"{% endfor %}
+    }
+  }
+  </script>
+</head>
+<body>
+  <section id="stage" class="stage">
+    <canvas id="board"></canvas>
+    <!-- Lớp nội dung theo tọa độ bảng: cuộn theo trang khi dùng nền vở -->
+    <div id="world" class="world">
+      <div id="pages" class="pages"></div>
+      <div id="typeset" class="typeset"></div>
+      <div id="overlays" class="overlays"></div>
+    </div>
+    <div id="pager" class="pager" hidden>
+      <button type="button" id="page-prev" title="Trang trước (PageUp)" aria-label="Trang trước">▲</button>
+      <span id="page-info">Trang 1/1</span>
+      <button type="button" id="page-next" title="Trang sau (PageDown)" aria-label="Trang sau">▼</button>
+    </div>
+
+    <!-- Thanh phát lại từng bước dựng hình (nội dung do main.js tạo) -->
+    <div id="replaybar" class="replaybar chrome" hidden aria-label="Phát lại từng bước dựng"></div>
+
+    <div id="empty-hint" class="empty-hint hidden">
+      <div class="welcome">
+        <div class="hint-mark">∑</div>
+        <p class="lead">Cứ vẽ thử một hình — xem chuyện gì xảy ra.</p>
+      </div>
+    </div>
+  </section>
+
+  <header class="toolbar chrome" aria-label="Thanh tiêu đề">
+    <button class="tb-btn" id="btn-menu" title="Menu — bảng mới, mở bảng, xuất file" aria-label="Menu">☰</button>
+    <span class="brand"><span class="logo">∑</span><span class="brand-name">Bảng vẽ</span></span>
+    <span class="crumb">/</span>
+    <input id="board-title" class="title-input" value="{{ board.title }}" aria-label="Tên bảng" maxlength="200">
+    <span class="tb-spacer"></span>
+    <div class="tb-cluster">
+      <button type="button" id="save-status" class="save-ind" data-state="saved" title="Đã lưu" aria-live="polite">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path class="cloud" d="M7 18.5h10.5a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.6 9.1 4.7 4.7 0 0 0 7 18.5z"/><path class="mark-ok" d="m9.5 13.6 1.9 1.9 3.5-3.6"/><path class="mark-err" d="M12 10.5v3M12 15.8v.1"/></svg>
+        <span class="save-txt"></span>
+      </button>
+      <span id="ai-status" class="ai-off" hidden title="Không kết nối được Thầy Bút — các tính năng AI tạm tắt">AI ngoại tuyến</span>
+      <span class="cl-sep"></span>
+      <button class="tb-btn has-menu" id="btn-paper" title="Nền giấy — ô li, kẻ dòng, vở, bảng xanh"><i id="paper-ind" class="paper-swatch"></i></button>
+      <button class="tb-btn" id="btn-fullscreen" title="Trình chiếu — toàn màn hình" data-icon="full"></button>
+    </div>
+  </header>
+
+  <nav class="rail chrome" aria-label="Công cụ vẽ">
+    <button class="tb-btn tool pen" data-tool="ink" data-pen="0" data-key="1" title="Bút 1 (phím 1) — bấm lần nữa để đổi màu, độ dày"></button>
+    <button class="tb-btn tool pen" data-tool="ink" data-pen="1" data-key="2" title="Bút 2 (phím 2) — bấm lần nữa để đổi màu, độ dày"></button>
+    <button class="tb-btn tool pen" data-tool="ink" data-pen="2" data-key="3" title="Bút 3 (phím 3) — bấm lần nữa để đổi màu, độ dày"></button>
+    <button class="tb-btn tool pen" data-tool="ink" data-pen="hl" data-key="4" title="Bút dạ quang (phím 4 hoặc H)"></button>
+    <span class="rail-sep"></span>
+    <button class="tb-btn tool" data-tool="eraser" data-key="5" title="Tẩy (phím 5 hoặc E) — chạm vào nét/hình để xóa" data-icon="eraser"></button>
+    <button class="tb-btn tool" data-tool="select" data-key="6" title="Chọn (phím 6 hoặc V) — chạm để chọn, khoanh vòng để chọn nhiều" data-icon="lasso"></button>
+    <button class="tb-btn tool has-menu" data-tool="shape" id="btn-shape" data-key="7" title="Chèn hình (phím 7 hoặc S)" data-icon="shapes"></button>
+    <button class="tb-btn tool has-menu" data-tool="fill" id="btn-fill" title="Tô màu — chạm vào trong một miền kín của hình dựng để tô; bấm lần nữa để chọn màu, độ đậm, Bỏ tô"></button>
+    <button class="tb-btn" id="btn-image" data-key="8" title="Chèn ảnh (phím 8) — hoặc dán bằng Ctrl+V, kéo thả ảnh vào bảng" data-icon="image"></button>
+    <button class="tb-btn tool" data-tool="text" data-key="9" title="Hộp chữ (phím 9 hoặc T) — chạm vào bảng để gõ chữ, chạm vào chữ có sẵn (kể cả lời giải Thầy Bút viết) để sửa" data-icon="text"></button>
+    <input type="file" id="image-input" accept="image/*" multiple hidden>
+  </nav>
+
+  <div class="dock chrome" role="toolbar" aria-label="Hoàn tác và AI">
+    <button class="tb-btn" id="btn-undo" title="Hoàn tác (Ctrl+Z)" data-icon="undo"></button>
+    <button class="tb-btn" id="btn-redo" title="Làm lại (Ctrl+Y)" data-icon="redo"></button>
+    <span class="dock-sep"></span>
+    <span class="ai-tag">AI</span>
+    <button class="tb-btn tool ai labeled" data-tool="scan" title="Biến hình — khoanh vùng vừa vẽ, Thầy Bút biến nét nguệch ngoạc thành hình chuẩn (Q)" data-icon="scan"><small>Biến hình</small></button>
+    <button class="tb-btn ai labeled" id="btn-autopretty" title="Nắn chữ — viết xong, dừng bút một chút là chữ viết tay tự thành chữ đẹp" aria-pressed="false"><span class="ico aa">Aa</span><small>Nắn chữ</small></button>
+    <button class="tb-btn ai labeled" id="btn-assistant" title="Bút ơi! — gọi Thầy Bút: hỏi đáp, dựng hình, tạo thí nghiệm"><span class="face" data-face></span><small>Bút ơi!</small></button>
+  </div>
+
+  <template id="board-links">{% for b in boards %}<a href="{{ b.get_absolute_url }}"{% if b.id == board.id %} data-current="1"{% endif %}>{{ b.title }}</a>{% endfor %}</template>
+  <template id="new-board-link"><a href="{% url 'new_board' %}"></a></template>
+
+  <aside id="assistant" class="assistant" hidden>
+    <!-- Đầu khung là một tấm bảng đen nhỏ: Thầy Bút chào bằng phấn; thu gọn khi đã trò chuyện -->
+    <div class="assistant-head chalkboard">
+      <span class="ah-mascot"><span class="face face-lg" data-face></span></span>
+      <span class="ah-title"><b>Thầy Bút</b><small class="ah-status"><i class="ah-dot"></i><span class="busy">Đang suy nghĩ…</span></small></span>
+      <span class="spacer"></span>
+      <button type="button" id="btn-chat-new" class="icon-btn" title="Cuộc trò chuyện mới" aria-label="Cuộc trò chuyện mới"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h8M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <button type="button" id="btn-assistant-close" class="icon-btn" title="Đóng" aria-label="Đóng"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+      <div class="chalk-hero">
+        <p id="chalk-greet" class="chalk-greet">Chào thầy cô!</p>
+        <p id="chalk-sub" class="chalk-sub">Hôm nay mình dạy gì nhỉ?</p>
+      </div>
+      <div class="chalk-tray" aria-hidden="true"><i></i><i></i><i></i></div>
+    </div>
+    <div id="chat-log" class="chat-log">
+      <div id="chat-welcome" class="chat-welcome">
+        <div id="sug-tabs" class="sug-tabs" role="tablist" aria-label="Gợi ý theo môn"></div>
+        <div id="suggestions" class="suggestions"></div>
+      </div>
+    </div>
+    <form id="chat-form" class="chat-form">
+      <!-- Chế độ Giải bài (phân tích đi lên): bật bằng nút cây trên ô nhập hoặc gợi ý "Giải bài" -->
+      <div id="solve-bar" class="solve-bar" hidden>
+        <div class="sb-head">
+          <b>Giải bài – phân tích đi lên</b>
+          <span class="spacer"></span>
+          <button type="button" id="btn-solve-manual" class="sb-btn" title="Gõ dàn ý sơ đồ, xem trước cây rồi đặt lên bảng">Tự lập sơ đồ</button>
+          <button type="button" id="btn-solve-off" class="sb-x" title="Thoát Giải bài" aria-label="Thoát Giải bài"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+        </div>
+        <div id="solve-scope" class="sb-scope"></div>
+      </div>
+      <div class="composer">
+        <div id="chat-attach" class="chat-attach" hidden></div>
+        <textarea id="chat-input" rows="1" placeholder="Hỏi, mô tả hình cần dựng hoặc dán ảnh đề bài…"></textarea>
+        <div class="composer-bar">
+          <button type="button" id="btn-attach" class="composer-btn" title="Gửi kèm ảnh (hoặc dán ảnh bằng Ctrl+V, kéo thả ảnh vào đây)" aria-label="Gửi kèm ảnh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5 12.2 19.3a5 5 0 0 1-7.1-7.1l8.2-8.2a3.4 3.4 0 0 1 4.8 4.8l-8.1 8.1a1.8 1.8 0 0 1-2.5-2.5l7.4-7.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <input type="file" id="chat-file" accept="image/*" multiple hidden>
+          <button type="button" id="btn-solve" class="composer-btn" title="Giải bài: sơ đồ phân tích đi lên + lời giải kiểu vở" aria-label="Giải bài (phân tích đi lên)" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="3" width="7" height="4.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="2.5" y="16.5" width="7" height="4.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="14.5" y="16.5" width="7" height="4.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 15V8M6 16.5V12h12v4.5M10 10l2-2 2 2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <button type="button" id="btn-mic" class="composer-btn" title="Nói (tiếng Việt)" aria-label="Nói" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+          <button class="send" title="Gửi" aria-label="Gửi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        </div>
+      </div>
+    </form>
+  </aside>
+
+  <!-- S6: máy không có quyền sửa → chỉ xem; nhập mã sửa để mở khóa (main.js hiện / ẩn) -->
+  <div id="ro-bar" class="ro-bar chrome" hidden>
+    <span id="ro-msg" class="ro-msg">Chỉ xem – nhập mã sửa để sửa</span>
+    <form id="ro-form" class="ro-form" autocomplete="off">
+      <input id="ro-code" inputmode="text" autocapitalize="characters" spellcheck="false" maxlength="12" placeholder="XXXX-XXXX" aria-label="Mã sửa (8 kí tự)">
+      <button type="submit" class="ro-go">Mở khóa</button>
+    </form>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  {{ board_data|json_script:"board-data" }}
+  <script type="module">import "{% static 'boards/js/main.js' %}";</script>
+</body>
+</html>

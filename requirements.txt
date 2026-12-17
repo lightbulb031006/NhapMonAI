@@ -1,0 +1,12 @@
+# Web (bảng vẽ)
+Django>=5.1,<6
+python-dotenv>=1.0
+whitenoise>=6.6
+dj-database-url>=2.1
+tzdata
+Pillow>=10.0
+# AI: chạy model tự train (GeometryCNN) trên CPU + Analyzer hình học
+torch>=2.2
+opencv-python-headless>=4.8
+scipy>=1.10
+numpy>=1.24
